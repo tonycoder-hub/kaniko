@@ -494,6 +494,22 @@ func permissionsMatch(p string, perms os.FileMode) checker {
 	}
 }
 
+func namedPipe(p string, perms os.FileMode) checker {
+	return func(root string, t *testing.T) {
+		// Lstat only. Opening a fifo blocks until another process writes to it.
+		fi, err := os.Lstat(filepath.Join(root, p))
+		if err != nil {
+			t.Fatalf("fifo %s does not exist: %s", filepath.Join(root, p), err)
+		}
+		if fi.Mode()&os.ModeNamedPipe == 0 {
+			t.Errorf("%s is not a named pipe: mode %s", p, fi.Mode())
+		}
+		if fi.Mode().Perm() != perms {
+			t.Errorf("Permissions do not match. %s != %s", fi.Mode().Perm(), perms)
+		}
+	}
+}
+
 func linkPointsTo(src, dst string) checker {
 	return func(root string, t *testing.T) {
 		link := filepath.Join(root, src)
@@ -561,6 +577,17 @@ func dirHeader(name string, mode int64) *tar.Header {
 		Name:     name,
 		Size:     0,
 		Typeflag: tar.TypeDir,
+		Mode:     mode,
+		Uid:      os.Getuid(),
+		Gid:      os.Getgid(),
+	}
+}
+
+func fifoHeader(name string, mode int64) *tar.Header {
+	return &tar.Header{
+		Name:     name,
+		Size:     0,
+		Typeflag: tar.TypeFifo,
 		Mode:     mode,
 		Uid:      os.Getuid(),
 		Gid:      os.Getgid(),
@@ -758,6 +785,18 @@ func TestExtractFile(t *testing.T) {
 				fileMatches("/foo/bar", []byte("helloworld")),
 				permissionsMatch("/foo/bar", 0o644),
 				permissionsMatch("/foo", 0o755|os.ModeDir|os.ModeSticky),
+			},
+		},
+		{
+			name: "fifo",
+			hdrs: []*tar.Header{
+				fifoHeader("./fifo", 0o644),
+				fifoHeader("./foo/fifo", 0o666),
+			},
+			checkers: []checker{
+				namedPipe("/fifo", 0o644),
+				namedPipe("/foo/fifo", 0o666),
+				permissionsMatch("/foo", 0o755|os.ModeDir),
 			},
 		},
 	}
